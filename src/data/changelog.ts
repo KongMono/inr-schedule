@@ -8,6 +8,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2026-11-22',
+    items: [
+      'เพิ่มปุ่ม 📅 เพิ่มลงปฏิทิน — subscribe เวรของตัวเองหรือทั้งทีมใน Google/Apple Calendar อัปเดตตามตารางอัตโนมัติ',
+    ],
+  },
+  {
     version: '2026-09-24',
     items: [
       'ปรับเงินเวร บ/ด ของพยาบาลเป็น 2,400 บาท/เวร (เดิม 1,200)',
