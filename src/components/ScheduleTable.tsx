@@ -945,7 +945,9 @@ function CalendarDialog({ names, initial, onClose }: { names: string[]; initial:
   const [copied, setCopied] = useState(false)
   const url = `${window.location.origin}${calendarPath(who)}`
   const webcal = url.replace(/^https?:/, 'webcal:')
-  const googleHref = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`
+  // Google ไม่ refetch ลิงก์เดิมที่ subscribe ไว้แล้ว → ต่อ ?v=เวลา ทุกครั้งที่กด เพื่อให้เป็น URL ใหม่และดึงข้อมูลสดทันที
+  // (ฝั่ง server ไม่สน query) — Apple/ลิงก์คัดลอกใช้ URL คงที่ เพราะ refresh เองได้
+  const googleHref = () => `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(`${webcal}?v=${Date.now()}`)}`
 
   async function copy() {
     try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch {}
@@ -959,7 +961,7 @@ function CalendarDialog({ names, initial, onClose }: { names: string[]; initial:
       >
         <h3 className="font-medium text-lg text-[var(--md-on-surface)] mb-1">📅 เพิ่มเวรลงปฏิทิน</h3>
         <p className="text-xs text-[var(--md-on-surface-var)] mb-4">
-          subscribe ครั้งเดียว — แก้ตารางในเว็บแล้วปฏิทินอัปเดตตามเอง Apple ภายใน~1 ชม. ส่วน Google ดึงช้า (หลายชั่วโมง–1 วัน) และกดเพิ่มซ้ำไม่ช่วย ถ้าต้องการให้ตรงทันที: ลบปฏิทิน "เวร INR" เดิมออกก่อน แล้วค่อยเพิ่มใหม่
+          แก้ตารางในเว็บแล้ว Apple อัปเดตเองภายใน ~1 ชม. ส่วน Google ดึงช้า (หลายชั่วโมง–1 วัน) ถ้าต้องการให้ตรงทันที: ลบปฏิทิน "เวร INR" เดิมใน Google ก่อน (กด ✕ ข้างชื่อ) แล้วกดเพิ่มใหม่ — ถ้าไม่ลบอันเก่า จะมีปฏิทินซ้ำ 2 อัน
         </p>
         <select
           value={who}
@@ -970,7 +972,7 @@ function CalendarDialog({ names, initial, onClose }: { names: string[]; initial:
           {names.map(n => <option key={n} value={n}>{n}</option>)}
         </select>
         <div className="flex flex-col gap-2">
-          <BtnFilled onClick={() => window.open(googleHref, '_blank', 'noopener')} className="w-full justify-center">เพิ่มใน Google Calendar</BtnFilled>
+          <BtnFilled onClick={() => window.open(googleHref(), '_blank', 'noopener')} className="w-full justify-center">เพิ่มใน Google Calendar</BtnFilled>
           <BtnTonal onClick={() => { window.location.href = webcal }} className="w-full justify-center">เพิ่มใน Apple Calendar (iPhone/Mac)</BtnTonal>
           <BtnOutlined onClick={copy} className="w-full justify-center">{copied ? '✓ คัดลอกแล้ว' : '🔗 คัดลอกลิงก์ (Outlook/อื่นๆ)'}</BtnOutlined>
         </div>
