@@ -939,6 +939,49 @@ function MonthSummary({ data }: { data: ScheduleData }) {
   )
 }
 
+// ลิงก์ subscribe ปฏิทิน (.ics) — ตารางเปลี่ยน ปฏิทินอัปเดตตามเองโดยไม่ต้องกดซ้ำ
+function CalendarDialog({ names, initial, onClose }: { names: string[]; initial: string | null; onClose: () => void }) {
+  const [who, setWho] = useState(initial ?? TEAM_CALENDAR)
+  const [copied, setCopied] = useState(false)
+  const url = `${window.location.origin}${calendarPath(who)}`
+  const webcal = url.replace(/^https?:/, 'webcal:')
+  const googleHref = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`
+
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch {}
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/50 dark:bg-black/70 flex items-center justify-center p-4 z-50 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="anim-scale-in bg-[var(--md-surface)] md-elev-3 rounded-3xl p-6 w-full max-w-md transition-colors"
+        onClick={e => e.stopPropagation()}
+      >
+        <h3 className="font-medium text-lg text-[var(--md-on-surface)] mb-1">📅 เพิ่มเวรลงปฏิทิน</h3>
+        <p className="text-xs text-[var(--md-on-surface-var)] mb-4">
+          subscribe ครั้งเดียว — แก้ตารางในเว็บแล้วปฏิทินอัปเดตตามเอง Apple ภายใน~1 ชม. ส่วน Google ดึงช้า (หลายชั่วโมง–1 วัน) และกดเพิ่มซ้ำไม่ช่วย ถ้าต้องการให้ตรงทันที: ลบปฏิทิน "เวร INR" เดิมออกก่อน แล้วค่อยเพิ่มใหม่
+        </p>
+        <select
+          value={who}
+          onChange={e => setWho(e.target.value)}
+          className="md-label-l w-full h-10 px-3 rounded-xl border border-gray-300 dark:border-gray-600 bg-[var(--md-surface)] text-[var(--md-on-surface)] focus:outline-none focus:ring-2 focus:ring-teal-400 mb-4"
+        >
+          <option value={TEAM_CALENDAR}>ทั้งทีม (ทุกคนในวันเดียว)</option>
+          {names.map(n => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <div className="flex flex-col gap-2">
+          <BtnFilled onClick={() => window.open(googleHref, '_blank', 'noopener')} className="w-full justify-center">เพิ่มใน Google Calendar</BtnFilled>
+          <BtnTonal onClick={() => { window.location.href = webcal }} className="w-full justify-center">เพิ่มใน Apple Calendar (iPhone/Mac)</BtnTonal>
+          <BtnOutlined onClick={copy} className="w-full justify-center">{copied ? '✓ คัดลอกแล้ว' : '🔗 คัดลอกลิงก์ (Outlook/อื่นๆ)'}</BtnOutlined>
+        </div>
+        <div className="flex justify-end mt-5">
+          <BtnOutlined onClick={onClose}>ปิด</BtnOutlined>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Main Component ───────────────────────────────────────────────
 export default function ScheduleTable() {
   const _today = useMemo(() => new Date(), [])
@@ -1054,7 +1097,10 @@ export default function ScheduleTable() {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   function scheduleSave(m: ScheduleData) {
     if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => saveMonth(m), 600)
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null
+      saveMonth(m)
+    }, 600)
   }
 
   // presence: นับคนที่เปิดเว็บอยู่ตอนนี้
@@ -1085,50 +1131,37 @@ export default function ScheduleTable() {
     return unsub
   }, [hydrated])
 
-  // ลิงก์ subscribe ปฏิทิน (.ics) — ตารางเปลี่ยน ปฏิทินอัปเดตตามเองโดยไม่ต้องกดซ้ำ
-function CalendarDialog({ names, initial, onClose }: { names: string[]; initial: string | null; onClose: () => void }) {
-  const [who, setWho] = useState(initial ?? TEAM_CALENDAR)
-  const [copied, setCopied] = useState(false)
-  const url = `${window.location.origin}${calendarPath(who)}`
-  const webcal = url.replace(/^https?:/, 'webcal:')
-  const googleHref = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`
+  // refetch ตอนกลับมาเปิดแอป/แท็บ/ออนไลน์ — websocket realtime หลุดได้ตอนแอปอยู่ background
+  // (มือถือ) ทำให้พลาด event แล้วปฏิทินค้างข้อมูลเก่า. ข้ามถ้ากำลังรอ save ของตัวเอง
+  useEffect(() => {
+    if (!hydrated) return
+    let alive = true
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || saveTimer.current) return
+      fetchSchedules().then((loaded) => {
+        if (!alive) return
+        const live = liveRef.current
+        setSchedules(prev => {
+          if (!live.editing) return loaded
+          // กำลังแก้อยู่ → คงเดือนที่เปิดแก้ไว้ตามเดิม อัปเดตเดือนอื่น
+          const mine = prev.find(m => m.month === live.selMonth && m.thaiYear === live.selYear)
+          const rest = loaded.filter(m => !(m.month === live.selMonth && m.thaiYear === live.selYear))
+          return mine ? [...rest, mine].sort(byDate) : loaded
+        })
+      })
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      alive = false
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('online', refresh)
+    }
+  }, [hydrated])
 
-  async function copy() {
-    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch {}
-  }
-
-  return (
-    <div className="fixed inset-0 bg-black/50 dark:bg-black/70 flex items-center justify-center p-4 z-50 backdrop-blur-sm" onClick={onClose}>
-      <div
-        className="anim-scale-in bg-[var(--md-surface)] md-elev-3 rounded-3xl p-6 w-full max-w-md transition-colors"
-        onClick={e => e.stopPropagation()}
-      >
-        <h3 className="font-medium text-lg text-[var(--md-on-surface)] mb-1">📅 เพิ่มเวรลงปฏิทิน</h3>
-        <p className="text-xs text-[var(--md-on-surface-var)] mb-4">
-          subscribe ครั้งเดียว — แก้ตารางในเว็บแล้วปฏิทินอัปเดตตามเอง ไม่ต้องกดซ้ำ (Google อาจใช้เวลาหลายชั่วโมงกว่าจะดึงข้อมูลใหม่)
-        </p>
-        <select
-          value={who}
-          onChange={e => setWho(e.target.value)}
-          className="md-label-l w-full h-10 px-3 rounded-xl border border-gray-300 dark:border-gray-600 bg-[var(--md-surface)] text-[var(--md-on-surface)] focus:outline-none focus:ring-2 focus:ring-teal-400 mb-4"
-        >
-          <option value={TEAM_CALENDAR}>ทั้งทีม (ทุกคนในวันเดียว)</option>
-          {names.map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <div className="flex flex-col gap-2">
-          <BtnFilled onClick={() => window.open(googleHref, '_blank', 'noopener')} className="w-full justify-center">เพิ่มใน Google Calendar</BtnFilled>
-          <BtnTonal onClick={() => { window.location.href = webcal }} className="w-full justify-center">เพิ่มใน Apple Calendar (iPhone/Mac)</BtnTonal>
-          <BtnOutlined onClick={copy} className="w-full justify-center">{copied ? '✓ คัดลอกแล้ว' : '🔗 คัดลอกลิงก์ (Outlook/อื่นๆ)'}</BtnOutlined>
-        </div>
-        <div className="flex justify-end mt-5">
-          <BtnOutlined onClick={onClose}>ปิด</BtnOutlined>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// แจ้ง "มีอะไรใหม่" — เทียบ version ล่าสุดใน CHANGELOG กับที่เคยเห็น (localStorage)
+  // แจ้ง "มีอะไรใหม่" — เทียบ version ล่าสุดใน CHANGELOG กับที่เคยเห็น (localStorage)
   // ครั้งแรกสุดที่เปิดแอป (ยังไม่มีค่าเก่า) แค่บันทึก baseline ไว้เฉยๆ ไม่โชว์ dialog
   useEffect(() => {
     if (!hydrated) return
