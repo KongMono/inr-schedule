@@ -12,7 +12,7 @@ npm run build        # production build — use this to type-check (no tsc binar
 npm run start        # serve production build
 ```
 
-There are no tests. Use `npm run build` to catch TypeScript/compilation errors before pushing.
+Unit tests (vitest) cover `src/lib/calendar.ts` only — run `npm test`. Use `npm run build` to catch TypeScript/compilation errors before pushing.
 
 ## Architecture
 
