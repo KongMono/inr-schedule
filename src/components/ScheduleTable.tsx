@@ -1017,7 +1017,10 @@ function PushDialog({ names, initial, onClose }: { names: string[]; initial: str
       const reason = e instanceof PushError ? e.reason : null
       setErr(
         reason === 'push-service'
-          ? 'เบราว์เซอร์นี้เชื่อมบริการแจ้งเตือนไม่ได้ (Brave: เปิด Settings → Privacy → "Use Google services for push messaging" แล้วรีสตาร์ท หรือลองใช้ Chrome/Safari)'
+          ? 'เบราว์เซอร์นี้เชื่อมบริการแจ้งเตือน (push) ไม่ได้ ลองใช้เบราว์เซอร์อื่น' +
+            ((navigator as Navigator & { brave?: unknown }).brave
+              ? ' หรือใน Brave เปิด Settings → Privacy → "Use Google services for push messaging" แล้วรีสตาร์ท'
+              : '')
           : reason === 'server'
             ? 'บันทึกการแจ้งเตือนที่ server ไม่สำเร็จ ลองใหม่อีกครั้ง'
             : 'เปิดแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง',
