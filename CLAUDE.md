@@ -43,6 +43,8 @@ src/components/ScheduleTable.tsx  ← entire UI (single 'use client' component)
 - Month navigation triggers `contentKey` state change → React `key` remount → CSS slide animation replays
 - All button/UI primitives (`BtnFilled`, `BtnTonal`, `BtnOutlined`, `BtnIcon`, `ThemeSwitch`) are defined locally in the same file
 
+**Push notifications (Web Push):** `pushClient.ts` (browser) → `/api/push/subscribe` stores subscriptions; on `lock()` the client calls `/api/push/notify`, which diffs the current month against the `push_state` snapshot (`pushDiff.ts`) and pushes only to subscribers whose own shifts changed. Snapshot is updated *before* sending (at-most-once). First call per month only saves a baseline. `push_*` tables are RLS-locked and accessed only via `supabaseAdmin` (service role). Tables: `supabase/push.sql`. Env: `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, optional `VAPID_SUBJECT`. Routes return 503 when unconfigured.
+
 ## Styling
 
 - **Tailwind v4** — use `@import "tailwindcss"` not v3 `@tailwind` directives. No `tailwind.config.js`.

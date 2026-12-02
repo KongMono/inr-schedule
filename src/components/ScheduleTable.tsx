@@ -12,6 +12,7 @@ import {
 import { CHANGELOG } from '@/data/changelog'
 import { createEmptyMonth, emptyStaff, nextShift, SHIFT_CYCLE } from '@/lib/scheduleStore'
 import { calendarPath, TEAM_CALENDAR } from '@/lib/calendar'
+import { pushStatus, subscribePush, unsubscribePush, notifyScheduleChanged, type PushStatus } from '@/lib/pushClient'
 import { fetchSchedules, saveMonth, removeMonth, resetAll, subscribeSchedules, subscribeOnlineCount, getHistory, restoreSnapshot, backupNow, type HistorySnapshot } from '@/lib/scheduleRepo'
 
 const EDIT_PIN = '11223344'
@@ -985,6 +986,75 @@ function CalendarDialog({ names, initial, onClose }: { names: string[]; initial:
   )
 }
 
+// แจ้งเตือน (Web Push) เมื่อเวรของตัวเองถูกแก้ — เลือกชื่อแล้วเปิด/ปิดในเครื่องนี้
+const PUSH_STATUS_TEXT: Partial<Record<PushStatus, string>> = {
+  unconfigured: 'ระบบแจ้งเตือนยังไม่เปิดใช้งาน',
+  unsupported: 'เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือน',
+  'ios-install': 'บน iPhone/iPad ต้องกด แชร์ → "เพิ่มไปยังหน้าจอโฮม" แล้วเปิดแอปจากไอคอนนั้นก่อน จึงจะเปิดแจ้งเตือนได้',
+  denied: 'การแจ้งเตือนถูกปิดไว้ในเบราว์เซอร์ — เปิดสิทธิ์แจ้งเตือนของเว็บนี้ในการตั้งค่าก่อน',
+}
+
+function PushDialog({ names, initial, onClose }: { names: string[]; initial: string | null; onClose: () => void }) {
+  const [who, setWho] = useState(() => {
+    try { return localStorage.getItem('inr-schedule:pushName') ?? initial ?? names[0] ?? '' } catch { return initial ?? names[0] ?? '' }
+  })
+  const [status, setStatus] = useState<PushStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    pushStatus().then(s => { if (alive) setStatus(s) })
+    return () => { alive = false }
+  }, [])
+
+  async function toggle() {
+    setBusy(true); setErr(null)
+    try {
+      setStatus(status === 'on' ? await unsubscribePush() : await subscribePush(who))
+    } catch {
+      setErr('เปิดแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const blocked = status && status !== 'on' && status !== 'off' ? PUSH_STATUS_TEXT[status] : null
+
+  return (
+    <div className="fixed inset-0 bg-black/50 dark:bg-black/70 flex items-center justify-center p-4 z-50 backdrop-blur-sm" onClick={onClose}>
+      <div className="anim-scale-in bg-[var(--md-surface)] md-elev-3 rounded-3xl p-6 w-full max-w-md transition-colors" onClick={e => e.stopPropagation()}>
+        <h3 className="font-medium text-lg text-[var(--md-on-surface)] mb-1">🔔 แจ้งเตือนเวรเปลี่ยน</h3>
+        <p className="text-xs text-[var(--md-on-surface-var)] mb-4">
+          เมื่อมีการแก้ตารางและเวรของคุณเปลี่ยน จะมีแจ้งเตือนเด้งที่เครื่องนี้ (ต้องเปิดในแต่ละเครื่องที่ต้องการรับ)
+        </p>
+        {blocked ? (
+          <p className="md-body-m text-[var(--md-on-surface)] mb-2">{blocked}</p>
+        ) : (
+          <>
+            <select
+              value={who}
+              onChange={e => setWho(e.target.value)}
+              disabled={status === 'on' || busy}
+              className="md-label-l w-full h-10 px-3 rounded-xl border border-gray-300 dark:border-gray-600 bg-[var(--md-surface)] text-[var(--md-on-surface)] focus:outline-none focus:ring-2 focus:ring-teal-400 mb-4 disabled:opacity-60"
+            >
+              {names.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+            <BtnFilled onClick={toggle} className="w-full justify-center">
+              {status === null ? 'กำลังตรวจสอบ…' : busy ? 'กำลังดำเนินการ…' : status === 'on' ? 'ปิดแจ้งเตือนในเครื่องนี้' : 'เปิดแจ้งเตือน'}
+            </BtnFilled>
+            {status === 'on' && <p className="text-xs text-[var(--md-on-surface-var)] mt-2">✓ เปิดอยู่ — แจ้งเมื่อเวรของ {who} เปลี่ยน</p>}
+            {err && <p className="text-xs text-red-500 mt-2">{err}</p>}
+          </>
+        )}
+        <div className="flex justify-end mt-5">
+          <BtnOutlined onClick={onClose}>ปิด</BtnOutlined>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Main Component ───────────────────────────────────────────────
 export default function ScheduleTable() {
   const _today = useMemo(() => new Date(), [])
@@ -997,6 +1067,7 @@ export default function ScheduleTable() {
   const [showPin,   setShowPin]   = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [showCalendar, setShowCalendar] = useState(false)
+  const [showPush, setShowPush] = useState(false)
   const [whatsNewItems, setWhatsNewItems] = useState<string[] | null>(null)
   const [historySnapshots, setHistorySnapshots] = useState<HistorySnapshot[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -1098,12 +1169,24 @@ export default function ScheduleTable() {
   // save เฉพาะตอนแก้ไขเอง (เรียกจาก updateCurrent) — ไม่ผูกกับทุกการเปลี่ยน
   // state เพื่อตัด feedback loop กับ realtime
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSave = useRef<ScheduleData | null>(null)
   function scheduleSave(m: ScheduleData) {
     if (saveTimer.current) clearTimeout(saveTimer.current)
+    pendingSave.current = m
     saveTimer.current = setTimeout(() => {
       saveTimer.current = null
+      pendingSave.current = null
       saveMonth(m)
     }, 600)
+  }
+  // เขียนที่ค้างรอ debounce ลงทันที (ใช้ตอนกดล็อก ก่อนแจ้งเตือน เพื่อให้ server เห็นข้อมูลล่าสุด)
+  async function flushSave() {
+    const m = pendingSave.current
+    if (!m) return
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = null
+    pendingSave.current = null
+    await saveMonth(m)
   }
 
   // presence: นับคนที่เปิดเว็บอยู่ตอนนี้
@@ -1222,10 +1305,13 @@ export default function ScheduleTable() {
     if (pin !== EDIT_PIN) return false
     setEditing(true); sessionStorage.setItem(EDIT_KEY, '1'); setShowPin(false); return true
   }
-  function lock() {
-    if (exists) backupNow(data) // backup สถานะล่าสุดไว้ทุกครั้งที่กดล็อกหลังแก้ไขเสร็จ
+  async function lock() {
     setEditing(false)
     sessionStorage.removeItem(EDIT_KEY)
+    await flushSave()
+    if (!exists) return
+    await backupNow(data) // backup สถานะล่าสุดไว้ทุกครั้งที่กดล็อกหลังแก้ไขเสร็จ
+    notifyScheduleChanged(data.month, data.thaiYear) // แจ้งเตือนคนที่เวรเปลี่ยน (server เทียบ diff เอง)
   }
 
   function updateCurrent(fn: (m: ScheduleData) => ScheduleData) {
@@ -1599,6 +1685,7 @@ export default function ScheduleTable() {
           <div data-export-hide className="flex flex-wrap justify-center gap-2 mt-3">
             <BtnTonal onClick={exportImage}>{exporting ? 'กำลังสร้างรูป…' : '📷 แชร์เป็นรูปภาพ'}</BtnTonal>
             <BtnTonal onClick={() => setShowCalendar(true)}>📅 เพิ่มลงปฏิทิน</BtnTonal>
+            <BtnTonal onClick={() => setShowPush(true)}>🔔 แจ้งเตือนเวรเปลี่ยน</BtnTonal>
           </div>
 
           {/* Month nav — month view only */}
@@ -1961,6 +2048,7 @@ export default function ScheduleTable() {
       {showPin && <PinModal onCancel={() => setShowPin(false)} onSubmit={unlock} />}
 
       {showCalendar && <CalendarDialog names={allNames} initial={meName} onClose={() => setShowCalendar(false)} />}
+      {showPush && <PushDialog names={allNames} initial={meName} onClose={() => setShowPush(false)} />}
 
       {whatsNewItems && <WhatsNewDialog items={whatsNewItems} onClose={dismissWhatsNew} />}
 

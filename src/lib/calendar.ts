@@ -17,7 +17,7 @@ const DUTY_TITLE: Partial<Record<ShiftCode, string>> = {
   SWAP: '🔁 สลับเวร',
 }
 
-const SHORT: Partial<Record<ShiftCode, string>> = {
+export const SHORT: Partial<Record<ShiftCode, string>> = {
   M: '/', N: 'S', N2: 'S', S1: 'S1', S2: 'S2', OFF: 'บ/ด', CBD: 'ช/บ/ด', SWAP: 'สลับ',
 }
 
