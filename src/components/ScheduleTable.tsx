@@ -12,7 +12,7 @@ import {
 import { CHANGELOG } from '@/data/changelog'
 import { createEmptyMonth, emptyStaff, nextShift, SHIFT_CYCLE } from '@/lib/scheduleStore'
 import { calendarPath, TEAM_CALENDAR } from '@/lib/calendar'
-import { pushStatus, subscribePush, unsubscribePush, notifyScheduleChanged, type PushStatus } from '@/lib/pushClient'
+import { pushStatus, subscribePush, unsubscribePush, notifyScheduleChanged, PushError, type PushStatus } from '@/lib/pushClient'
 import { fetchSchedules, saveMonth, removeMonth, resetAll, subscribeSchedules, subscribeOnlineCount, getHistory, restoreSnapshot, backupNow, type HistorySnapshot } from '@/lib/scheduleRepo'
 
 const EDIT_PIN = '11223344'
@@ -1012,8 +1012,16 @@ function PushDialog({ names, initial, onClose }: { names: string[]; initial: str
     setBusy(true); setErr(null)
     try {
       setStatus(status === 'on' ? await unsubscribePush() : await subscribePush(who))
-    } catch {
-      setErr('เปิดแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง')
+    } catch (e) {
+      console.error('[push] toggle failed:', e)
+      const reason = e instanceof PushError ? e.reason : null
+      setErr(
+        reason === 'push-service'
+          ? 'เบราว์เซอร์นี้เชื่อมบริการแจ้งเตือนไม่ได้ (Brave: เปิด Settings → Privacy → "Use Google services for push messaging" แล้วรีสตาร์ท หรือลองใช้ Chrome/Safari)'
+          : reason === 'server'
+            ? 'บันทึกการแจ้งเตือนที่ server ไม่สำเร็จ ลองใหม่อีกครั้ง'
+            : 'เปิดแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง',
+      )
     } finally {
       setBusy(false)
     }

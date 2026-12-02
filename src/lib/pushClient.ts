@@ -3,6 +3,12 @@
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
 export const PUSH_NAME_KEY = 'inr-schedule:pushName'
 
+// สาเหตุที่เปิดแจ้งเตือนไม่สำเร็จ — ให้ UI บอก user ได้ตรงจุด
+export type PushFailure = 'push-service' | 'server'
+export class PushError extends Error {
+  constructor(public reason: PushFailure, message: string) { super(message) }
+}
+
 export type PushStatus =
   | 'unconfigured' // ยังไม่ได้ตั้ง VAPID key
   | 'unsupported'  // browser ไม่รองรับ
@@ -46,18 +52,29 @@ export async function subscribePush(name: string): Promise<PushStatus> {
   const perm = await Notification.requestPermission()
   if (perm !== 'granted') return perm === 'denied' ? 'denied' : 'off'
   const reg = await registration()
-  const sub =
-    (await reg.pushManager.getSubscription()) ??
-    (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) }))
+  let sub: PushSubscription
+  try {
+    sub =
+      (await reg.pushManager.getSubscription()) ??
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) }))
+  } catch (e) {
+    // เช่น Brave ที่ปิด "Use Google services for push messaging" → "push service error"
+    console.error('[push] browser subscribe failed:', e)
+    throw new PushError('push-service', e instanceof Error ? `${e.name}: ${e.message}` : String(e))
+  }
   const res = await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ subscription: sub.toJSON(), name }),
+  }).catch((e) => {
+    console.error('[push] server request failed:', e)
+    return null
   })
-  if (!res.ok) {
+  if (!res || !res.ok) {
     // server เก็บไม่ได้ → ยกเลิก subscription ฝั่ง browser ไม่ให้ค้างสถานะ "เปิด" ทั้งที่ไม่มีใครส่งหา
     await sub.unsubscribe().catch(() => {})
-    throw new Error(`subscribe failed (${res.status})`)
+    console.error('[push] server rejected subscription:', res?.status)
+    throw new PushError('server', `subscribe failed (${res?.status ?? 'network'})`)
   }
   try { localStorage.setItem(PUSH_NAME_KEY, name) } catch {}
   return 'on'
